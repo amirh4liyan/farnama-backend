@@ -107,11 +107,115 @@ uv add <نام-بسته>
 ```
 farnama-backend/
 ├── config/          تنظیمات کل پروژه و نقشه آدرس‌ها
-├── accounts/        کاربران
-├── associations/    تشکل‌ها و عضویت‌ها
+├── accounts/        کاربران و پروفایل دانشجو
+├── associations/    تشکل‌ها، رشته‌ها و عضویت‌ها
+├── elections/       انتخابات، نامزدها و برگه‌های رأی
 ├── Dockerfile       دستورالعمل ساخت ایمیج سرور
 ├── compose.yaml     تعریف سرویس‌های سرور و پایگاه داده
 └── .env.example     نمونه متغیرهای محیطی
+```
+
+## مدل‌های داده
+
+پایگاه داده به سه اپ تقسیم شده و در مجموع ۱۰ مدل دارد:
+
+| اپ | مدل‌ها | مسئولیت |
+| --- | --- | --- |
+| `accounts` | `User`, `StudentProfile` | هویت، احراز هویت و پروفایل دانشجو |
+| `associations` | `Association`, `Major`, `AssociationMembership` | تشکل‌ها، رشته‌ها و عضویت |
+| `elections` | `Election`, `Candidate`, `ElectionParticipation`, `Ballot`, `BallotSelection` | انتخابات، نامزدها، مشارکت و برگه‌های رأی |
+
+**روابط و محدودیت‌ها:**
+
+- `User` مدل کاربر سفارشی با کلید اصلی `UUID` و فیلد `role` است؛ `student_number` در `StudentProfile` قرار دارد.
+- `User ↔ StudentProfile` یک‌به‌یک، `Major → Association` و `StudentProfile → Major` از نوع `ForeignKey`.
+- `AssociationMembership → User/Association`، `Election → Association`، `Candidate/ElectionParticipation/Ballot → Election`، `Candidate/ElectionParticipation → StudentProfile` و `BallotSelection → Ballot/Candidate`.
+- یکتایی: `(user, association)` در عضویت، `(election, student)` در نامزدی و مشارکت، و `(ballot, candidate)` در انتخاب برگه.
+- `CheckConstraint` برای معتبر بودن بازه‌های ثبت‌نام و رأی‌گیری.
+- برای شکستن وابستگی حلقه‌ای مهاجرت‌ها، ساخت `StudentProfile` در `accounts.0001` و افزودن کلیدهای خارجی آن در `accounts.0002` انجام می‌شود.
+
+اجرای تست‌های مدل، روابط، محدودیت‌ها و صفحات ادمین:
+
+```bash
+docker compose exec web python manage.py test
+```
+
+## API
+
+احراز هویت با **JWT** (پکیج `djangorestframework-simplejwt`) انجام می‌شود. توکن را در هدر زیر بفرستید:
+
+```text
+Authorization: Bearer <access_token>
+```
+
+پاسخ‌های فهرستی صفحه‌بندی می‌شوند (`?page=2`، ۲۰ آیتم در هر صفحه). پارامترهای `?search=` و `?ordering=` نیز در ویو‌ست‌ها فعال هستند.
+
+### بررسی سلامت و ریشه
+
+| متد | مسیر | دسترسی | توضیح |
+| --- | --- | --- | --- |
+| `GET` | `/` | عمومی | ایندکس API و فهرست مسیرهای اصلی |
+| `GET` | `/api/` | عمومی | همان ایندکس برای تست سریع API |
+| `GET/POST` | `/api/health/` | عمومی | بررسی سلامت سرویس |
+
+### احراز هویت
+
+| متد | مسیر | دسترسی | توضیح |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/register/` | عمومی | ثبت‌نام دانشجو + ساخت `StudentProfile` + برگرداندن `access`/`refresh` |
+| `POST` | `/api/auth/login/` | عمومی | ورود با `username`/`password` و دریافت توکن‌ها + اطلاعات کاربر |
+| `POST` | `/api/auth/refresh/` | عمومی | دریافت `access` جدید با `refresh` |
+| `POST` | `/api/auth/verify/` | عمومی | بررسی معتبر بودن توکن |
+| `GET/PATCH` | `/api/auth/me/` | کاربر واردشده | خواندن/ویرایش نام کاربری خود |
+| `POST` | `/api/auth/change-password/` | کاربر واردشده | تغییر رمز با `old_password` و `new_password` |
+
+### کاربران و پروفایل دانشجویی
+
+| متد | مسیر | دسترسی | توضیح |
+| --- | --- | --- | --- |
+| `GET/POST` | `/api/users/` | فقط staff | فهرست/ساخت کاربر |
+| `GET/PATCH/DELETE` | `/api/users/{id}/` | staff یا خود کاربر | کاربر عادی فقط نام کاربری خود را می‌تواند تغییر دهد |
+| `GET/POST` | `/api/student-profiles/` | فقط staff | فهرست/ساخت پروفایل |
+| `GET/PATCH/DELETE` | `/api/student-profiles/{id}/` | staff یا صاحب پروفایل | دانشجو فقط `national_id` را می‌تواند تغییر دهد |
+
+### انجمن‌ها، رشته‌ها و عضویت
+
+| متد | مسیر | دسترسی | توضیح |
+| --- | --- | --- | --- |
+| `GET/POST` | `/api/associations/` | خواندن: کاربر واردشده، نوشتن: staff | فیلتر `?is_active=` |
+| `GET/POST` | `/api/majors/` | خواندن: کاربر واردشده، نوشتن: staff | فیلتر `?association=`، `?faculty_code=`، `?major_code=` |
+| `GET/POST` | `/api/memberships/` | خواندن: کاربر واردشده، نوشتن: staff | فیلتر `?association=`، `?user=`، `?role=`، `?is_active=` |
+
+### انتخابات و نامزدها
+
+| متد | مسیر | دسترسی | توضیح |
+| --- | --- | --- | --- |
+| `GET/POST` | `/api/elections/` | خواندن: کاربر واردشده، نوشتن: staff | فیلتر `?association=`، `?status=`، `?search=` |
+| `GET/POST` | `/api/candidates/` | خواندن: کاربر واردشده، نوشتن: staff | فیلتر `?election=`، `?status=`، `?student=` |
+| `POST` | `/api/elections/{id}/nominate/` | دانشجو | ثبت نامزدی خودش در بازهٔ ثبت‌نام و انجمن رشتهٔ خودش |
+| `POST` | `/api/elections/{id}/vote/` | دانشجو | بدنه: `{"candidate_ids": [1, 2]}` |
+| `GET` | `/api/elections/{id}/results/` | staff همیشه؛ دانشجو بعد از `Finished` | شمارش آرا به تفکیک نامزد |
+
+### قواعد ثبت رأی
+
+- وضعیت انتخابات باید `Voting` باشد و زمان درخواست داخل بازهٔ `voting_start` تا `voting_end` قرار گیرد.
+- کاربر باید `StudentProfile` داشته باشد و رشتهٔ او متعلق به همان انجمنِ انتخابات باشد.
+- تعداد انتخاب‌ها باید بین ۱ و `max_votes` باشد و شناسه‌ها تکراری نباشند.
+- فقط نامزدهای `Approved` همان انتخابات قابل انتخاب هستند.
+- رأی تکراری هم با بررسی اولیه و هم با محدودیت یکتایی دیتابیس رد می‌شود و پاسخ `409 Conflict` می‌گیرد.
+- `ElectionParticipation`، `Ballot` و `BallotSelection` در یک تراکنش ثبت می‌شوند تا رأی ناقص باقی نماند.
+
+### نمونهٔ فراخوانی
+
+```bash
+# ورود و دریافت توکن
+curl -s -X POST http://localhost:8000/api/auth/login/ \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"student","password":"your-password"}'
+
+# درخواست احراز هویت‌شده
+curl -s http://localhost:8000/api/elections/ \
+  -H "Authorization: Bearer <ACCESS_TOKEN>"
 ```
 
 ## نکته‌ها

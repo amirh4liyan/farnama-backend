@@ -2,6 +2,7 @@ services:
   db:
     image: postgres:17
     env_file: .env
+    network_mode: host
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -16,8 +17,9 @@ services:
       network: host
     command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
     env_file: .env
-    ports:
-      - "127.0.0.1:8000:8000"
+    environment:
+      POSTGRES_HOST: 127.0.0.1
+    network_mode: host
     volumes:
       - .:/app
     user: "1000:1000"
