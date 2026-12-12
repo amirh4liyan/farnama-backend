@@ -1,5 +1,8 @@
 from django.db.models import Count
 from rest_framework import viewsets
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from config.permissions import IsStaffOrReadOnly
 
@@ -9,6 +12,17 @@ from .serializers import (
     AssociationSerializer,
     MajorSerializer,
 )
+
+
+class PublicMajorListView(APIView):
+    """فهرست رشته‌ها بدون نیاز به احراز هویت — برای صفحه‌ی ثبت‌نام دانشجو."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        majors = Major.objects.select_related("association").order_by("name")
+        return Response(MajorSerializer(majors, many=True).data)
 
 
 class AssociationViewSet(viewsets.ModelViewSet):

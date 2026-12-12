@@ -5,6 +5,7 @@ from .views import (
     AssociationMembershipViewSet,
     AssociationViewSet,
     MajorViewSet,
+    PublicMajorListView,
 )
 
 router = DefaultRouter()
@@ -13,5 +14,6 @@ router.register("majors", MajorViewSet, basename="major")
 router.register("memberships", AssociationMembershipViewSet, basename="membership")
 
 urlpatterns = [
+    path("public/majors/", PublicMajorListView.as_view(), name="public-majors"),
     path("", include(router.urls)),
 ]
